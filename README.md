@@ -11,7 +11,7 @@ format, and emails it every morning at 09:00 Kigali time (CAT, UTC+2).
 
 1. `brief-current-kigali-date` — current Kigali date (CAT, UTC+2).
 2. `brief-collect-intelligence` — research: institutional sites and local press are fetched
-   directly over HTTP (no Mistral web search / subscription needed), then summarized with a
+   directly over HTTP (no Mistral web search/subscription needed), then summarised with a
    plain chat-completions call.
 3. `brief-draft-brief` — structured draft into the fixed brief format (JSON schema-constrained).
 4. `brief-send-email` — delivery over Gmail SMTP.
@@ -33,8 +33,7 @@ Input fields (`BriefInput`):
 | `GMAIL_FROM_USER`     | Plain env / Workspace secret — the sending Gmail address      |
 | `BRIEF_RECIPIENT_EMAIL` | Plain env / Workspace secret — default recipient            |
 
-Gmail app passwords require 2-Step Verification:
-https://myaccount.google.com/apppasswords
+
 
 ## Local checks
 

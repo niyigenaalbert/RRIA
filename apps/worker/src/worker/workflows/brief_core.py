@@ -23,9 +23,9 @@ DEFAULT_RECIPIENT_EMAIL = "nigalbrt@gmail.com"
 RECIPIENT_ENV = "BRIEF_RECIPIENT_EMAIL"
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
-# gemini-2.5-flash sits in Google AI Studio's generous free tier (a plain API
+# gemini-3.5-flash-lite sits in Google AI Studio's generous free tier (a plain API
 # key, no billing); override with the GEMINI_MODEL environment variable.
-RESEARCH_MODEL = "gemini-2.5-flash"
+RESEARCH_MODEL = "gemini-3.5-flash-lite"
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 

@@ -79,15 +79,13 @@ async def test_research_findings_wires_material_into_prompt(monkeypatch) -> None
     )
     captured = {}
 
-    async def fake_generate(api_key: str, model: str, prompt: str, config) -> str:
+    async def fake_complete(api_key: str, prompt: str, config) -> str:
         captured["api_key"] = api_key
-        captured["model"] = model
         captured["prompt"] = prompt
         captured["config"] = config
         return "findings text"
 
-    monkeypatch.setattr(brief_core, "gemini_generate", fake_generate)
-    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    monkeypatch.setattr(brief_core, "gemini_complete", fake_complete)
 
     out = await brief_core.research_findings("key-123", "Monday 12 May 2026")
 
@@ -95,19 +93,18 @@ async def test_research_findings_wires_material_into_prompt(monkeypatch) -> None
     assert captured["api_key"] == "key-123"
     assert "Monday 12 May 2026" in captured["prompt"]
     assert "== RRA ==\nheadline one" in captured["prompt"]
-    assert captured["model"] == brief_core.RESEARCH_MODEL
     assert "responseSchema" not in (captured["config"] or {})
 
 
 async def test_draft_brief_parses_schema_constrained_json(monkeypatch) -> None:
     captured = {}
 
-    async def fake_generate(api_key: str, model: str, prompt: str, config) -> str:
+    async def fake_complete(api_key: str, prompt: str, config) -> str:
         captured["prompt"] = prompt
         captured["config"] = config
         return SAMPLE_BRIEF.model_dump_json()
 
-    monkeypatch.setattr(brief_core, "gemini_generate", fake_generate)
+    monkeypatch.setattr(brief_core, "gemini_complete", fake_complete)
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
 
     result = await brief_core.draft_brief(
@@ -118,6 +115,31 @@ async def test_draft_brief_parses_schema_constrained_json(monkeypatch) -> None:
     assert "RRA: VAT update." in captured["prompt"]
     assert captured["config"]["responseMimeType"] == "application/json"
     assert captured["config"]["responseSchema"] == brief_core.GEMINI_BRIEF_SCHEMA
+
+
+async def test_gemini_complete_falls_back_to_next_model(monkeypatch) -> None:
+    calls: list[str] = []
+
+    async def fake_generate(api_key: str, model: str, prompt: str, config, attempts=3):
+        calls.append(model)
+        if model == brief_core.FALLBACK_MODELS[0]:
+            raise RuntimeError("gemini_generate failed: HTTP 503: overloaded")
+        return "answered by fallback"
+
+    monkeypatch.setattr(brief_core, "gemini_generate", fake_generate)
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+
+    out = await brief_core.gemini_complete("key-123", "prompt text", None)
+
+    assert out == "answered by fallback"
+    assert calls == list(brief_core.model_chain()[:2])
+
+
+def test_model_chain_puts_env_override_first(monkeypatch) -> None:
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-custom-model")
+    chain = brief_core.model_chain()
+    assert chain[0] == "gemini-custom-model"
+    assert chain == ("gemini-custom-model",) + brief_core.FALLBACK_MODELS
 
 
 def test_html_to_text_strips_markup() -> None:

@@ -29,9 +29,23 @@ RESEARCH_MODEL = "gemini-3.5-flash-lite"
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
+# Free-tier models tried in order; Google returns 503 "high demand" spikes on
+# the busy ones, so the chain falls through to quieter siblings.
+FALLBACK_MODELS: tuple[str, ...] = (
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+)
+
 
 def brief_model() -> str:
     return os.environ.get("GEMINI_MODEL", "").strip() or RESEARCH_MODEL
+
+
+def model_chain() -> tuple[str, ...]:
+    """Primary model first (env override wins), then free-tier fallbacks."""
+    primary = brief_model()
+    return (primary,) + tuple(m for m in FALLBACK_MODELS if m != primary)
 
 
 SECTION_ORDER: tuple[
@@ -450,42 +464,75 @@ async def fetch_material() -> str:
 
 
 async def gemini_generate(
-    api_key: str, model: str, prompt: str, generation_config: dict | None = None
+    api_key: str,
+    model: str,
+    prompt: str,
+    generation_config: dict | None = None,
+    attempts: int = 3,
 ) -> str:
-    """One Google Gemini `generateContent` call; returns the response text.
+    """One Google Gemini `generateContent` call, retried on transient errors.
 
+    Free-tier capacity spikes surface as HTTP 429/500/502/503; those are
+    retried with a short backoff. Other statuses fail immediately.
     httpx is imported here so importing brief_core stays side-effect free.
     """
+    import asyncio
     import httpx
 
     payload: dict = {"contents": [{"parts": [{"text": prompt}]}]}
     if generation_config:
         payload["generationConfig"] = generation_config
-    async with httpx.AsyncClient(timeout=240) as client:
-        response = await client.post(
-            f"{GEMINI_API_BASE}/{model}:generateContent",
-            headers={"x-goog-api-key": api_key},
-            json=payload,
-        )
-    if response.status_code != 200:
-        raise RuntimeError(
+    last_error: RuntimeError | None = None
+    for attempt in range(attempts):
+        if attempt:
+            await asyncio.sleep(5 * attempt)
+        try:
+            async with httpx.AsyncClient(timeout=240) as client:
+                response = await client.post(
+                    f"{GEMINI_API_BASE}/{model}:generateContent",
+                    headers={"x-goog-api-key": api_key},
+                    json=payload,
+                )
+        except httpx.HTTPError as error:
+            last_error = RuntimeError(f"gemini_generate network error: {error}")
+            continue
+        if response.status_code == 200:
+            for candidate in response.json().get("candidates") or []:
+                parts = (candidate.get("content") or {}).get("parts") or []
+                text = "".join(
+                    part.get("text", "") for part in parts if isinstance(part, dict)
+                )
+                if text.strip():
+                    return text
+            last_error = RuntimeError("gemini_generate returned no content")
+            continue
+        last_error = RuntimeError(
             f"gemini_generate failed: HTTP {response.status_code}: {response.text[:300]}"
         )
-    for candidate in response.json().get("candidates") or []:
-        parts = (candidate.get("content") or {}).get("parts") or []
-        text = "".join(part.get("text", "") for part in parts if isinstance(part, dict))
-        if text.strip():
-            return text
-    raise RuntimeError("gemini_generate returned no content")
+        if response.status_code not in {429, 500, 502, 503}:
+            raise last_error
+    assert last_error is not None
+    raise last_error
+
+
+async def gemini_complete(
+    api_key: str, prompt: str, generation_config: dict | None = None
+) -> str:
+    """Try each model in the fallback chain until one answers."""
+    errors: list[str] = []
+    for model in model_chain():
+        try:
+            return await gemini_generate(api_key, model, prompt, generation_config)
+        except RuntimeError as error:
+            errors.append(f"{model}: {error}")
+    raise RuntimeError("all Gemini models failed — " + " | ".join(errors))
 
 
 async def research_findings(api_key: str, date: str) -> str:
     """Fetch sources, then summarize them with the Gemini model."""
     material = await fetch_material()
     prompt = RESEARCH_PROMPT.format(date=date) + MATERIAL_HEADER + material
-    text = await gemini_generate(
-        api_key, brief_model(), prompt, {"maxOutputTokens": 4096}
-    )
+    text = await gemini_complete(api_key, prompt, {"maxOutputTokens": 4096})
     if not text.strip():
         raise RuntimeError("research returned no content")
     return text
@@ -499,9 +546,8 @@ async def draft_brief(api_key: str, findings: str, date: str) -> Brief:
         + DRAFT_PROMPT.format(date=date)
         + "\n\nReturn ONLY the JSON object matching the schema."
     )
-    text = await gemini_generate(
+    text = await gemini_complete(
         api_key,
-        brief_model(),
         prompt,
         {"responseMimeType": "application/json", "responseSchema": GEMINI_BRIEF_SCHEMA},
     )

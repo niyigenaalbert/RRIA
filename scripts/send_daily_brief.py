@@ -1,14 +1,14 @@
 """Standalone Daily Revenue Intelligence Brief entry point for GitHub Actions.
 
 Mirrors the Mistral workflow (`apps/worker/src/worker/workflows/revenue_brief.py`)
-using the shared core in `brief_core.py`: research via Mistral web search, draft
-into the fixed brief format, deliver via Gmail SMTP.
+using the shared core in `brief_core.py`: sources are fetched directly over
+HTTP, drafted with a free-tier Google Gemini model, delivered via Gmail SMTP.
 
 Required environment:
-- MISTRAL_API_KEY: Mistral API key (plain chat-completions calls only, free tier OK)
+- GEMINI_API_KEY: Google AI Studio API key (free tier covers the 2 daily calls)
 - GMAIL_APP_PASSWORD: Gmail app password of the sending account (2-Step Verification)
 Optional environment:
-- MISTRAL_MODEL: model override (default: mistral-small-latest, free-tier safe)
+- GEMINI_MODEL: model override (default: gemini-2.5-flash, free-tier safe)
 - BRIEF_RECIPIENT_EMAIL: destination address (default: the coded default)
 - GMAIL_FROM_USER: sending address (default: the coded default)
 
@@ -25,22 +25,16 @@ from email.message import EmailMessage
 from email.utils import formataddr
 from pathlib import Path
 
-from pydantic import ValidationError
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "apps" / "worker" / "src"))
 
 from worker.workflows.brief_core import (  # noqa: E402
     DEFAULT_RECIPIENT_EMAIL,
-    DRAFT_PROMPT,
-    FINDINGS_HEADER,
     KIGALI_TZ,
     RECIPIENT_ENV,
     Brief,
-    brief_model,
-    mistral_chat,
+    draft_brief,
     render_brief,
     research_findings,
-    response_format_for,
 )
 
 
@@ -51,35 +45,12 @@ def _required(name: str) -> str:
     return value
 
 
-def _content(data: dict) -> str:
-    content = (((data.get("choices") or [{}])[0]).get("message") or {}).get("content")
-    if not content:
-        raise SystemExit("Mistral returned no content")
-    return content
-
-
 async def _research(api_key: str, date: str) -> str:
     return await research_findings(api_key, date)
 
 
 async def _draft(api_key: str, findings: str, date: str) -> Brief:
-    payload = {
-        "model": brief_model(),
-        "messages": [
-            {
-                "role": "user",
-                "content": FINDINGS_HEADER.format(findings=findings)
-                + "\n\n"
-                + DRAFT_PROMPT.format(date=date),
-            }
-        ],
-        "response_format": response_format_for(Brief),
-    }
-    data = await mistral_chat(api_key, payload)
-    try:
-        return Brief.model_validate_json(_content(data))
-    except ValidationError as exc:
-        raise SystemExit(f"Draft step returned an invalid Brief: {exc}") from exc
+    return await draft_brief(api_key, findings, date)
 
 
 def _send(recipient: str, sender: str, password: str, subject: str, body: str) -> None:
@@ -109,7 +80,7 @@ def main() -> None:
     parser.add_argument("--recipient", help="Override the destination email address")
     args = parser.parse_args()
 
-    api_key = _required("MISTRAL_API_KEY")
+    api_key = _required("GEMINI_API_KEY")
     recipient = (
         args.recipient or os.environ.get(RECIPIENT_ENV, "") or DEFAULT_RECIPIENT_EMAIL
     )

@@ -11,6 +11,7 @@ from datetime import timedelta
 import mistralai.workflows as workflows
 from pydantic import ValidationError
 
+from worker.workflows import brief_core
 from worker.workflows.brief_core import (  # noqa: F401  (re-exported for tests)
     DEFAULT_RECIPIENT_EMAIL,
     RECIPIENT_ENV,
@@ -25,10 +26,7 @@ from worker.workflows.brief_core import (  # noqa: F401  (re-exported for tests)
     FINDINGS_HEADER,
     KIGALI_TZ,
     RESEARCH_PROMPT,
-    brief_model,
-    mistral_chat,
     research_findings,
-    response_format_for,
     RevenueForecast,
     _separator,
     _summary_bullets,
@@ -58,13 +56,13 @@ async def current_kigali_date() -> str:
     retry_policy_backoff_coefficient=2.0,
 )
 async def collect_intelligence(date: str) -> str:
-    api_key = os.environ.get("MISTRAL_API_KEY", "")
+    api_key = os.environ.get("GEMINI_API_KEY", "")
     if not api_key:
         raise workflows.WorkflowError(
-            "mistral_api_key_not_configured", non_retryable=True
+            "gemini_api_key_not_configured", non_retryable=True
         )
     try:
-        content = await research_findings(api_key, date)
+        content = await brief_core.research_findings(api_key, date)
     except RuntimeError as error:
         raise workflows.WorkflowError("research_request_failed") from error
     return content
@@ -77,29 +75,15 @@ async def collect_intelligence(date: str) -> str:
     retry_policy_backoff_coefficient=2.0,
 )
 async def draft_brief(findings: str, date: str) -> Brief:
-    api_key = os.environ.get("MISTRAL_API_KEY", "")
+    api_key = os.environ.get("GEMINI_API_KEY", "")
     if not api_key:
         raise workflows.WorkflowError(
-            "mistral_api_key_not_configured", non_retryable=True
+            "gemini_api_key_not_configured", non_retryable=True
         )
-    payload = {
-        "model": brief_model(),
-        "messages": [
-            {
-                "role": "user",
-                "content": FINDINGS_HEADER.format(findings=findings)
-                + "\n\n"
-                + DRAFT_PROMPT.format(date=date),
-            }
-        ],
-        "response_format": response_format_for(Brief),
-    }
-    data = await mistral_chat(api_key, payload)
-    content = (((data.get("choices") or [{}])[0]).get("message") or {}).get("content")
-    if not content:
-        raise workflows.WorkflowError("draft_returned_no_content", non_retryable=True)
     try:
-        return Brief.model_validate_json(content)
+        return await brief_core.draft_brief(api_key, findings, date)
+    except RuntimeError as error:
+        raise workflows.WorkflowError("draft_request_failed") from error
     except ValidationError:
         raise workflows.WorkflowError(
             "draft_failed_validation", non_retryable=True

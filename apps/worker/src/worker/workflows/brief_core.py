@@ -3,9 +3,9 @@
 Pure logic and constants only (no SDK imports) so the GitHub Actions entry
 point can reuse this module as well as the Mistral workflow.
 
-Research strategy (no subscription needed): institutional sites and local
-press are fetched directly over HTTP, and only plain chat-completions calls
-summarize/draft — no Conversations API or Mistral `web_search` tool.
+Research strategy (no paid provider needed): institutional sites and local
+press are fetched directly over HTTP, and a free-tier Google Gemini model
+summarizes/drafts via `generateContent` — no Mistral subscription required.
 """
 
 from __future__ import annotations
@@ -23,14 +23,15 @@ DEFAULT_RECIPIENT_EMAIL = "nigalbrt@gmail.com"
 RECIPIENT_ENV = "BRIEF_RECIPIENT_EMAIL"
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
-# mistral-small-latest runs on every plan including the free tier; override
-# with the MISTRAL_MODEL environment variable for higher-quality drafting
-# once a subscription is active.
-RESEARCH_MODEL = "mistral-small-latest"
+# gemini-2.5-flash sits in Google AI Studio's generous free tier (a plain API
+# key, no billing); override with the GEMINI_MODEL environment variable.
+RESEARCH_MODEL = "gemini-2.5-flash"
+
+GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 
 def brief_model() -> str:
-    return os.environ.get("MISTRAL_MODEL", "").strip() or RESEARCH_MODEL
+    return os.environ.get("GEMINI_MODEL", "").strip() or RESEARCH_MODEL
 
 
 SECTION_ORDER: tuple[
@@ -200,38 +201,62 @@ def render_brief(brief: Brief) -> str:
     return "\n".join(lines)
 
 
-def _deny_additional_properties(schema: dict) -> dict:
-    """Strict mode requires every object schema to forbid additional properties."""
-    if isinstance(schema, dict):
-        if schema.get("type") == "object":
-            schema.setdefault("additionalProperties", False)
-        for key in ("properties", "$defs", "items"):
-            value = schema.get(key)
-            if isinstance(value, dict):
-                if key in ("$defs", "properties"):
-                    for inner in value.values():
-                        _deny_additional_properties(inner)
-                else:
-                    _deny_additional_properties(value)
-            elif isinstance(value, list):
-                for item in value:
-                    _deny_additional_properties(item)
-        for key in ("anyOf", "allOf", "oneOf", "prefixItems"):
-            for item in schema.get(key) or []:
-                _deny_additional_properties(item)
-    return schema
-
-
-def response_format_for(model_class: type[BaseModel]) -> dict:
-    """Strict JSON-schema response format accepted by the chat completions endpoint."""
-    return {
-        "type": "json_schema",
-        "json_schema": {
-            "name": model_class.__name__.lower(),
-            "strict": True,
-            "schema": _deny_additional_properties(model_class.model_json_schema()),
+# Gemini `responseSchema` (OpenAPI subset, uppercase types) for the Brief.
+GEMINI_BRIEF_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "executive_summary": {
+            "type": "ARRAY",
+            "items": {"type": "STRING"},
+            "description": "One sentence per highest-impact change",
         },
-    }
+        "updates": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "section": {
+                        "type": "STRING",
+                        "enum": ["domestic", "macroeconomic", "international"],
+                    },
+                    "source": {
+                        "type": "STRING",
+                        "description": "Institution or outlet, e.g. RRA, NISR, IMF",
+                    },
+                    "change": {
+                        "type": "STRING",
+                        "description": "The concrete development, with figures where available",
+                    },
+                    "impact": {
+                        "type": "STRING",
+                        "description": "Affected tax head(s) with direction, e.g. 'VAT up'",
+                    },
+                    "risk_score": {
+                        "type": "INTEGER",
+                        "description": "1-5; 4-5 critical, 3 moderate",
+                    },
+                },
+                "required": ["section", "source", "change", "impact", "risk_score"],
+            },
+        },
+        "forecast": {
+            "type": "OBJECT",
+            "properties": {
+                "vat": {"type": "STRING"},
+                "excise": {"type": "STRING"},
+                "paye": {"type": "STRING"},
+                "customs": {"type": "STRING"},
+            },
+            "required": ["vat", "excise", "paye", "customs"],
+        },
+        "actions": {
+            "type": "ARRAY",
+            "items": {"type": "STRING"},
+            "description": "Exactly 3 concrete follow-ups for revenue analysts",
+        },
+    },
+    "required": ["executive_summary", "updates", "forecast", "actions"],
+}
 
 
 # --------------------------------------------------------------------------
@@ -424,45 +449,60 @@ async def fetch_material() -> str:
     return material[:TOTAL_MATERIAL_CHARS]
 
 
-async def research_findings(api_key: str, date: str) -> str:
-    """Fetch sources, then summarize them via a plain chat-completions call."""
-    material = await fetch_material()
-    payload = {
-        "model": brief_model(),
-        "messages": [
-            {
-                "role": "user",
-                "content": RESEARCH_PROMPT.format(date=date)
-                + MATERIAL_HEADER
-                + material,
-            }
-        ],
-        "max_tokens": 4000,
-    }
-    data = await mistral_chat(api_key, payload)
-    content = (((data.get("choices") or [{}])[0]).get("message") or {}).get("content")
-    if not content:
-        raise RuntimeError("research returned no content")
-    return content
+async def gemini_generate(
+    api_key: str, model: str, prompt: str, generation_config: dict | None = None
+) -> str:
+    """One Google Gemini `generateContent` call; returns the response text.
 
-
-async def mistral_chat(api_key: str, payload: dict) -> dict:
-    """One chat-completions API call over HTTP.
-
-    The `mistralai` SDK's request models reject the server-side tools used by
-    agent surfaces, so the endpoint is called directly. httpx is imported here
-    so importing brief_core stays side-effect free.
+    httpx is imported here so importing brief_core stays side-effect free.
     """
     import httpx
 
+    payload: dict = {"contents": [{"parts": [{"text": prompt}]}]}
+    if generation_config:
+        payload["generationConfig"] = generation_config
     async with httpx.AsyncClient(timeout=240) as client:
         response = await client.post(
-            "https://api.mistral.ai/v1/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}"},
+            f"{GEMINI_API_BASE}/{model}:generateContent",
+            headers={"x-goog-api-key": api_key},
             json=payload,
         )
     if response.status_code != 200:
         raise RuntimeError(
-            f"mistral_chat failed: HTTP {response.status_code}: {response.text[:300]}"
+            f"gemini_generate failed: HTTP {response.status_code}: {response.text[:300]}"
         )
-    return response.json()
+    for candidate in response.json().get("candidates") or []:
+        parts = (candidate.get("content") or {}).get("parts") or []
+        text = "".join(part.get("text", "") for part in parts if isinstance(part, dict))
+        if text.strip():
+            return text
+    raise RuntimeError("gemini_generate returned no content")
+
+
+async def research_findings(api_key: str, date: str) -> str:
+    """Fetch sources, then summarize them with the Gemini model."""
+    material = await fetch_material()
+    prompt = RESEARCH_PROMPT.format(date=date) + MATERIAL_HEADER + material
+    text = await gemini_generate(
+        api_key, brief_model(), prompt, {"maxOutputTokens": 4096}
+    )
+    if not text.strip():
+        raise RuntimeError("research returned no content")
+    return text
+
+
+async def draft_brief(api_key: str, findings: str, date: str) -> Brief:
+    """Draft the structured Brief from research findings via Gemini JSON mode."""
+    prompt = (
+        FINDINGS_HEADER.format(findings=findings)
+        + "\n\n"
+        + DRAFT_PROMPT.format(date=date)
+        + "\n\nReturn ONLY the JSON object matching the schema."
+    )
+    text = await gemini_generate(
+        api_key,
+        brief_model(),
+        prompt,
+        {"responseMimeType": "application/json", "responseSchema": GEMINI_BRIEF_SCHEMA},
+    )
+    return Brief.model_validate_json(text)

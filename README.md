@@ -11,8 +11,8 @@ format, and emails it every morning at 09:00 Kigali time (CAT, UTC+2).
 
 1. `brief-current-kigali-date` — current Kigali date (CAT, UTC+2).
 2. `brief-collect-intelligence` — research: institutional sites and local press are fetched
-   directly over HTTP (no Mistral web search/subscription needed), then summarised with a
-   plain chat-completions call.
+   directly over HTTP (no Mistral subscription needed), then summarised with a
+   free-tier Google Gemini call.
 3. `brief-draft-brief` — structured draft into the fixed brief format (JSON schema-constrained).
 4. `brief-send-email` — delivery over Gmail SMTP.
 

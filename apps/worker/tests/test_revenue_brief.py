@@ -1,6 +1,6 @@
 """Tests for the Daily Revenue Intelligence Brief workflow.
 
-External effects (source fetching, Mistral chat completions, Gmail SMTP) are
+External effects (source fetching, Gemini model calls, Gmail SMTP) are
 mocked; the deterministic orchestration and rendered output are asserted.
 """
 
@@ -63,15 +63,14 @@ SAMPLE_BRIEF = Brief(
 )
 
 
-def _mock_mistral(monkeypatch: pytest.MonkeyPatch) -> None:
-    payload = {"choices": [{"message": {"content": SAMPLE_BRIEF.model_dump_json()}}]}
+def _mock_model(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        rb,
+        brief_core,
         "research_findings",
         AsyncMock(return_value="RRA: VAT update. NISR: CPI up 2 points."),
     )
-    monkeypatch.setattr(rb, "mistral_chat", AsyncMock(return_value=payload))
-    monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
+    monkeypatch.setattr(brief_core, "draft_brief", AsyncMock(return_value=SAMPLE_BRIEF))
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 
 
 async def test_research_findings_wires_material_into_prompt(monkeypatch) -> None:
@@ -80,23 +79,45 @@ async def test_research_findings_wires_material_into_prompt(monkeypatch) -> None
     )
     captured = {}
 
-    async def fake_chat(api_key: str, payload: dict) -> dict:
+    async def fake_generate(api_key: str, model: str, prompt: str, config) -> str:
         captured["api_key"] = api_key
-        captured["payload"] = payload
-        return {"choices": [{"message": {"content": "findings text"}}]}
+        captured["model"] = model
+        captured["prompt"] = prompt
+        captured["config"] = config
+        return "findings text"
 
-    monkeypatch.setattr(brief_core, "mistral_chat", fake_chat)
-    monkeypatch.delenv("MISTRAL_MODEL", raising=False)
+    monkeypatch.setattr(brief_core, "gemini_generate", fake_generate)
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
 
     out = await brief_core.research_findings("key-123", "Monday 12 May 2026")
 
     assert out == "findings text"
     assert captured["api_key"] == "key-123"
-    content = captured["payload"]["messages"][0]["content"]
-    assert "Monday 12 May 2026" in content
-    assert "== RRA ==\nheadline one" in content
-    assert captured["payload"]["model"] == brief_core.RESEARCH_MODEL
-    assert "tools" not in captured["payload"]
+    assert "Monday 12 May 2026" in captured["prompt"]
+    assert "== RRA ==\nheadline one" in captured["prompt"]
+    assert captured["model"] == brief_core.RESEARCH_MODEL
+    assert "responseSchema" not in (captured["config"] or {})
+
+
+async def test_draft_brief_parses_schema_constrained_json(monkeypatch) -> None:
+    captured = {}
+
+    async def fake_generate(api_key: str, model: str, prompt: str, config) -> str:
+        captured["prompt"] = prompt
+        captured["config"] = config
+        return SAMPLE_BRIEF.model_dump_json()
+
+    monkeypatch.setattr(brief_core, "gemini_generate", fake_generate)
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+
+    result = await brief_core.draft_brief(
+        "key-123", "RRA: VAT update.", "Monday 12 May 2026"
+    )
+
+    assert result == SAMPLE_BRIEF
+    assert "RRA: VAT update." in captured["prompt"]
+    assert captured["config"]["responseMimeType"] == "application/json"
+    assert captured["config"]["responseSchema"] == brief_core.GEMINI_BRIEF_SCHEMA
 
 
 def test_html_to_text_strips_markup() -> None:
@@ -126,7 +147,7 @@ def test_rss_headlines_extracts_titles() -> None:
 
 
 async def test_dry_run_renders_brief_without_email(temporal_env, monkeypatch) -> None:
-    _mock_mistral(monkeypatch)
+    _mock_model(monkeypatch)
     async with create_test_worker(
         temporal_env,
         workflows=[RevenueIntelligenceBrief],

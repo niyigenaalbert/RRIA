@@ -42,10 +42,10 @@ def brief_model() -> str:
     return os.environ.get("GEMINI_MODEL", "").strip() or RESEARCH_MODEL
 
 
-def model_chain() -> tuple[str, ...]:
-    """Primary model first (env override wins), then free-tier fallbacks."""
-    primary = brief_model()
-    return (primary,) + tuple(m for m in FALLBACK_MODELS if m != primary)
+#def model_chain() -> tuple[str, ...]:
+ #   """Primary model first (env override wins), then free-tier fallbacks."""
+  #  primary = brief_model()
+   # return (primary,) + tuple(m for m in FALLBACK_MODELS if m != primary)
 
 
 SECTION_ORDER: tuple[

@@ -31,21 +31,21 @@ GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 # Free-tier models tried in order; Google returns 503 "high demand" spikes on
 # the busy ones, so the chain falls through to quieter siblings.
-# FALLBACK_MODELS: tuple[str, ...] = (
-#    "gemini-3.5-flash-lite",
+ FALLBACK_MODELS: tuple[str, ...] = (
+    "gemini-3.5-flash-lite",
 #    "gemini-2.5-flash",
 #    "gemini-2.0-flash",
-#)
+)
 
 
 def brief_model() -> str:
     return os.environ.get("GEMINI_MODEL", "").strip() or RESEARCH_MODEL
 
 
-#def model_chain() -> tuple[str, ...]:
- #   """Primary model first (env override wins), then free-tier fallbacks."""
-  #  primary = brief_model()
-   # return (primary,) + tuple(m for m in FALLBACK_MODELS if m != primary)
+def model_chain() -> tuple[str, ...]:
+    """Primary model first (env override wins), then free-tier fallbacks."""
+    primary = brief_model()
+    return (primary,) + tuple(m for m in FALLBACK_MODELS if m != primary)
 
 
 SECTION_ORDER: tuple[
@@ -515,17 +515,17 @@ async def gemini_generate(
     raise last_error
 
 
-#async def gemini_complete(
-#    api_key: str, prompt: str, generation_config: dict | None = None
-#) -> str:
-#    """Try each model in the fallback chain until one answers."""
-#    errors: list[str] = []
-#    for model in model_chain():
-#        try:
-#            return await gemini_generate(api_key, model, prompt, generation_config)
-#        except RuntimeError as error:
-#            errors.append(f"{model}: {error}")
-#    raise RuntimeError("all Gemini models failed — " + " | ".join(errors))
+async def gemini_complete(
+    api_key: str, prompt: str, generation_config: dict | None = None
+) -> str:
+    """Try each model in the fallback chain until one answers."""
+    errors: list[str] = []
+    for model in model_chain():
+        try:
+            return await gemini_generate(api_key, model, prompt, generation_config)
+        except RuntimeError as error:
+            errors.append(f"{model}: {error}")
+    raise RuntimeError("all Gemini models failed — " + " | ".join(errors))
 
 
 async def research_findings(api_key: str, date: str) -> str:

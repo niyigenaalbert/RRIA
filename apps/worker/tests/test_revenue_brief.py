@@ -257,7 +257,49 @@ async def test_send_email_uses_smtp_with_secret(temporal_env, monkeypatch) -> No
 
 async def test_send_email_requires_secret(temporal_env, monkeypatch) -> None:
     monkeypatch.delenv("GMAIL_APP_PASSWORD", raising=False)
+    monkeypatch.delenv("SMTP_PASSWORD", raising=False)
     with pytest.raises(rb.workflows.WorkflowError):
         await asyncio.wait_for(
             rb.send_email("test@example.com", "Brief Subject", "Body line"), 5
         )
+
+
+async def test_send_email_uses_brevo_relay(temporal_env, monkeypatch) -> None:
+    """Non-465 ports route through SMTP+STARTTLS with the Brevo credentials."""
+    monkeypatch.setenv("SMTP_HOST", "smtp-relay.brevo.com")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.setenv("SMTP_LOGIN", "brevo-user@example.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "brevo-smtp-key")
+    captured = {}
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=None):
+            captured["host"] = host
+            captured["port"] = port
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def starttls(self):
+            captured["starttls"] = True
+
+        def login(self, user, password):
+            captured["user"] = user
+            captured["password"] = password
+
+        def send_message(self, message):
+            captured["to"] = message["To"]
+
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    await asyncio.wait_for(
+        rb.send_email("test@example.com", "Brief Subject", "Body line"), 5
+    )
+    assert captured["host"] == "smtp-relay.brevo.com"
+    assert captured["port"] == 587
+    assert captured["starttls"] is True
+    assert captured["user"] == "brevo-user@example.com"
+    assert captured["password"] == "brevo-smtp-key"
+    assert captured["to"] == "test@example.com"

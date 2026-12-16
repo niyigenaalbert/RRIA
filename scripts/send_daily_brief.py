@@ -6,7 +6,10 @@ HTTP, drafted with a free-tier Google Gemini model, delivered via Gmail SMTP.
 
 Required environment:
 - GEMINI_API_KEY: Google AI Studio API key (free tier covers the 2 daily calls)
-- GMAIL_APP_PASSWORD: Gmail app password of the sending account (2-Step Verification)
+- GMAIL_APP_PASSWORD (or SMTP_PASSWORD): sending credential. Default mode is
+  Gmail SMTP with an app password. To send via another relay (e.g. Brevo,
+  which accepts logins from any IP) set SMTP_HOST/SMTP_PORT/SMTP_LOGIN
+  and put its SMTP key in SMTP_PASSWORD.
 Optional environment:
 - GEMINI_MODEL: model override (default: gemini-2.5-flash, free-tier safe)
 - BRIEF_RECIPIENT_EMAIL: destination address (default: the coded default)
@@ -18,7 +21,6 @@ Usage: python scripts/send_daily_brief.py [--dry-run] [--recipient someone@examp
 import argparse
 import asyncio
 import os
-import smtplib
 import sys
 from datetime import datetime
 from email.message import EmailMessage
@@ -35,6 +37,7 @@ from worker.workflows.brief_core import (  # noqa: E402
     draft_brief,
     render_brief,
     research_findings,
+    send_email_message,
 )
 
 
@@ -53,7 +56,7 @@ async def _draft(api_key: str, findings: str, date: str) -> Brief:
     return await draft_brief(api_key, findings, date)
 
 
-def _send(recipient: str, sender: str, password: str, subject: str, body: str) -> None:
+def _send(recipient: str, sender: str, subject: str, body: str) -> None:
     message = EmailMessage()
     message["From"] = formataddr(("Revenue Intelligence Agent", sender))
     message["To"] = recipient
@@ -67,9 +70,7 @@ def _send(recipient: str, sender: str, password: str, subject: str, body: str) -
         "</pre></body></html>",
         subtype="html",
     )
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as server:
-        server.login(sender, password)
-        server.send_message(message)
+    send_email_message(message)
 
 
 def main() -> None:
@@ -97,11 +98,13 @@ def main() -> None:
         print("\n[dry-run] email not sent", file=sys.stderr)
         return
 
-    password = _required("GMAIL_APP_PASSWORD")
+    if not (os.environ.get("SMTP_PASSWORD") or os.environ.get("GMAIL_APP_PASSWORD")):
+        raise SystemExit(
+            "Missing required environment variable: SMTP_PASSWORD (or GMAIL_APP_PASSWORD)"
+        )
     _send(
         recipient,
         sender,
-        password,
         f"Daily Revenue Intelligence Brief \u2013 {date}",
         rendered,
     )

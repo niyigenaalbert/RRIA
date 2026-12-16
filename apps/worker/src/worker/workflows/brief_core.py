@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 from datetime import timedelta, timezone
+from email.message import EmailMessage
 from html.parser import HTMLParser
 from typing import Literal
 
@@ -23,6 +24,46 @@ DEFAULT_RECIPIENT_EMAIL = "nigalbrt@gmail.com"
 RECIPIENT_ENV = "BRIEF_RECIPIENT_EMAIL"
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
+
+
+def smtp_settings() -> tuple[str, int, bool]:
+    """(host, port, use_ssl) — env overrides enable providers such as Brevo."""
+    host = os.environ.get("SMTP_HOST", "").strip() or SMTP_HOST
+    port = int(os.environ.get("SMTP_PORT", "").strip() or SMTP_PORT)
+    return host, port, port == 465
+
+
+def send_email_message(message: EmailMessage) -> None:
+    """Deliver an EmailMessage via the configured SMTP relay.
+
+    Defaults to Gmail (SMTP_SSL with an app password). To use another
+    provider — e.g. Brevo, which accepts server-to-server logins from any IP:
+      SMTP_HOST=smtp-relay.brevo.com  SMTP_PORT=587
+      SMTP_LOGIN=<brevo login email>  SMTP_PASSWORD=<brevo SMTP key>
+    """
+    import smtplib
+    from email.utils import parseaddr
+
+    host, port, use_ssl = smtp_settings()
+    login = (
+        os.environ.get("SMTP_LOGIN", "").strip() or parseaddr(str(message["From"]))[1]
+    )
+    password = os.environ.get("SMTP_PASSWORD", "") or os.environ.get(
+        "GMAIL_APP_PASSWORD", ""
+    )
+    if not password:
+        raise RuntimeError("smtp_password_not_configured")
+    if use_ssl:
+        with smtplib.SMTP_SSL(host, port, timeout=30) as server:
+            server.login(login, password)
+            server.send_message(message)
+    else:
+        with smtplib.SMTP(host, port, timeout=30) as server:
+            server.starttls()
+            server.login(login, password)
+            server.send_message(message)
+
+
 # gemini-3.5-flash-lite sits in Google AI Studio's generous free tier (a plain API
 # key, no billing); override with the GEMINI_MODEL environment variable.
 RESEARCH_MODEL = "gemini-3.5-flash-lite"
@@ -33,8 +74,8 @@ GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 # the busy ones, so the chain falls through to quieter siblings.
 FALLBACK_MODELS: tuple[str, ...] = (
     "gemini-3.5-flash-lite",
-#    "gemini-2.5-flash",
-#    "gemini-2.0-flash",
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
 )
 
 

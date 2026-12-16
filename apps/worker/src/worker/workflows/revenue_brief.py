@@ -106,10 +106,11 @@ async def send_email(recipient: str | None, subject: str, body_text: str) -> str
         recipient or os.environ.get(RECIPIENT_ENV, "") or DEFAULT_RECIPIENT_EMAIL
     )
     from_address = os.environ.get("GMAIL_FROM_USER", "") or DEFAULT_RECIPIENT_EMAIL
-    password = os.environ.get("GMAIL_APP_PASSWORD", "")
-    if not password:
+    if not (
+        os.environ.get("SMTP_PASSWORD", "") or os.environ.get("GMAIL_APP_PASSWORD", "")
+    ):
         raise workflows.WorkflowError(
-            "gmail_app_password_not_configured",
+            "smtp_password_not_configured",
             non_retryable=True,
         )
 
@@ -127,17 +128,12 @@ async def send_email(recipient: str | None, subject: str, body_text: str) -> str
         subtype="html",
     )
 
-    def _deliver() -> None:
-        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=20) as server:
-            server.login(from_address, password)
-            server.send_message(message)
-
     try:
-        await asyncio.to_thread(_deliver)
+        await asyncio.to_thread(brief_core.send_email_message, message)
     except smtplib.SMTPAuthenticationError:
-        raise _FailedSend("gmail_auth_failed", non_retryable=True) from None
+        raise _FailedSend("smtp_auth_failed", non_retryable=True) from None
     except (smtplib.SMTPException, TimeoutError, OSError):
-        raise workflows.WorkflowError("gmail_delivery_failed") from None
+        raise workflows.WorkflowError("smtp_delivery_failed") from None
     return to_address
 
 

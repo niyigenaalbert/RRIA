@@ -53,9 +53,15 @@ bash tools/uv.sh tool run ruff@0.13.3 check apps/worker/src
 
 ### GitHub Actions (active scheduler)
 
-`.github/workflows/daily-brief.yml` runs daily at 07:00 UTC (09:00 Kigali),
-and can be triggered manually via **Run workflow** with an optional
-`--dry-run` and recipient override.
+`.github/workflows/daily-brief.yml` runs daily at 07:00 UTC (09:00 Kigali):
+
+- **Wednesdays** the full brief is emailed as usual.
+- **Other days** the run is alert-only: sources are still scanned, but the
+  email is sent only when at least one update scores **5/5** (delivered with a
+  `[CRITICAL]` subject prefix); otherwise the run exits quietly.
+
+Manual runs via **Run workflow** always send the brief (optionally with
+`--dry-run` and a recipient override).
 
 Repository secrets required (Settings → Secrets and variables → Actions):
 

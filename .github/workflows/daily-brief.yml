@@ -2,7 +2,9 @@ name: Daily Revenue Intelligence Brief
 
 on:
   schedule:
-    # 07:00 UTC = 09:00 Kigali (CAT, UTC+2, no DST)
+    # 07:00 UTC = 09:00 Kigali (CAT, UTC+2, no DST), daily.
+    # Full brief every Wednesday; other days run in alert-only mode and email
+    # only when an update scores 5/5 (--send-policy auto, set in the step).
     - cron: "0 7 * * *"
   workflow_dispatch:
     inputs:
@@ -49,6 +51,9 @@ jobs:
           GMAIL_FROM_USER: ${{ secrets.GMAIL_FROM_USER }}
         run: |
           ARGS=""
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            ARGS="$ARGS --send-policy auto"
+          fi
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             if [ "${{ inputs.dry_run }}" = "true" ]; then
               ARGS="$ARGS --dry-run"

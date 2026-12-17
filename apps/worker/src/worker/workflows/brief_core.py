@@ -11,6 +11,7 @@ summarizes/drafts via `generateContent` — no Mistral subscription required.
 from __future__ import annotations
 
 import os
+import sys
 from datetime import timedelta, timezone
 from email.message import EmailMessage
 from html.parser import HTMLParser
@@ -53,15 +54,26 @@ def send_email_message(message: EmailMessage) -> None:
     )
     if not password:
         raise RuntimeError("smtp_password_not_configured")
-    if use_ssl:
-        with smtplib.SMTP_SSL(host, port, timeout=30) as server:
-            server.login(login, password)
-            server.send_message(message)
-    else:
-        with smtplib.SMTP(host, port, timeout=30) as server:
-            server.starttls()
-            server.login(login, password)
-            server.send_message(message)
+    try:
+        if use_ssl:
+            with smtplib.SMTP_SSL(host, port, timeout=30) as server:
+                server.login(login, password)
+                server.send_message(message)
+        else:
+            with smtplib.SMTP(host, port, timeout=30) as server:
+                server.starttls()
+                server.login(login, password)
+                server.send_message(message)
+    except smtplib.SMTPAuthenticationError:
+        print(
+            f"SMTP authentication failed for login {login!r} against {host}:{port}. "
+            "Check SMTP_LOGIN and SMTP_PASSWORD. For Brevo: SMTP_LOGIN is the login "
+            "email shown on the SMTP & API page (often the account email, not the "
+            "sender), SMTP_PASSWORD is its SMTP key copied in full, and the sender "
+            "address must be verified first.",
+            file=sys.stderr,
+        )
+        raise
 
 
 # gemini-3.5-flash-lite sits in Google AI Studio's generous free tier (a plain API

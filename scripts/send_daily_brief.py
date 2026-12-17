@@ -15,7 +15,14 @@ Optional environment:
 - BRIEF_RECIPIENT_EMAIL: destination address (default: the coded default)
 - GMAIL_FROM_USER: sending address (default: the coded default)
 
-Usage: python scripts/send_daily_brief.py [--dry-run] [--recipient someone@example.com]
+Usage:
+  python scripts/send_daily_brief.py [--dry-run] [--recipient someone@example.com]
+      [--send-policy {always,auto}]
+
+Send policy:
+- always: send the brief every run (manual runs, and the Wednesday schedule).
+- auto:   send on Wednesday, and on any other day only when at least one update
+          scores 5/5 (sent as a [CRITICAL] alert); otherwise exit quietly.
 """
 
 import argparse
@@ -56,6 +63,13 @@ async def _draft(api_key: str, findings: str, date: str) -> Brief:
     return await draft_brief(api_key, findings, date)
 
 
+FULL_BRIEF_WEEKDAY = 2  # Wednesday - full brief day (Kigali time)
+
+
+def _is_full_brief_day(now: datetime) -> bool:
+    return now.weekday() == FULL_BRIEF_WEEKDAY
+
+
 def _send(recipient: str, sender: str, subject: str, body: str) -> None:
     message = EmailMessage()
     message["From"] = formataddr(("Revenue Intelligence Agent", sender))
@@ -79,6 +93,15 @@ def main() -> None:
         "--dry-run", action="store_true", help="Print the brief without emailing"
     )
     parser.add_argument("--recipient", help="Override the destination email address")
+    parser.add_argument(
+        "--send-policy",
+        choices=("always", "auto"),
+        default="always",
+        help=(
+            "always: send every run (manual + Wednesday schedule). "
+            "auto: send on Wednesday or when an update scores 5/5, else skip."
+        ),
+    )
     args = parser.parse_args()
 
     api_key = _required("GEMINI_API_KEY")
@@ -87,7 +110,8 @@ def main() -> None:
     )
     sender = os.environ.get("GMAIL_FROM_USER", "") or DEFAULT_RECIPIENT_EMAIL
 
-    date = datetime.now(KIGALI_TZ).strftime("%A %d %B %Y")
+    now = datetime.now(KIGALI_TZ)
+    date = now.strftime("%A %d %B %Y")
 
     findings = asyncio.run(_research(api_key, date))
     brief = asyncio.run(_draft(api_key, findings, date))
@@ -98,16 +122,24 @@ def main() -> None:
         print("\n[dry-run] email not sent", file=sys.stderr)
         return
 
+    critical = [u for u in brief.updates if u.risk_score >= 5]
+    full_day = _is_full_brief_day(now)
+    if args.send_policy == "auto" and not full_day and not critical:
+        print(
+            "\n[alert-only] No update scored 5/5 today and it is not Wednesday "
+            "- brief not sent.",
+            file=sys.stderr,
+        )
+        return
+
     if not (os.environ.get("SMTP_PASSWORD") or os.environ.get("GMAIL_APP_PASSWORD")):
         raise SystemExit(
             "Missing required environment variable: SMTP_PASSWORD (or GMAIL_APP_PASSWORD)"
         )
-    _send(
-        recipient,
-        sender,
-        f"Daily Revenue Intelligence Brief \u2013 {date}",
-        rendered,
-    )
+    subject = f"Daily Revenue Intelligence Brief \u2013 {date}"
+    if critical and not full_day:
+        subject = f"[CRITICAL] {subject}"
+    _send(recipient, sender, subject, rendered)
     print(f"\nSent to: {recipient}", file=sys.stderr)
 
 

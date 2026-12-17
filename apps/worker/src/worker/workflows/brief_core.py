@@ -64,15 +64,29 @@ def send_email_message(message: EmailMessage) -> None:
                 server.starttls()
                 server.login(login, password)
                 server.send_message(message)
-    except smtplib.SMTPAuthenticationError:
+    except smtplib.SMTPAuthenticationError as error:
+        detail = str(error)
         print(
-            f"SMTP authentication failed for login {login!r} against {host}:{port}. "
-            "Check SMTP_LOGIN and SMTP_PASSWORD. For Brevo: SMTP_LOGIN is the login "
-            "email shown on the SMTP & API page (often the account email, not the "
-            "sender), SMTP_PASSWORD is its SMTP key copied in full, and the sender "
-            "address must be verified first.",
+            f"SMTP authentication failed for login {login!r} against {host}:{port}: "
+            f"{detail}",
             file=sys.stderr,
         )
+        if "Unauthorized IP" in detail:
+            print(
+                "The relay rejected this IP address. For Brevo: SMTP key IP blocking "
+                "is enabled. Go to Settings > Security > Authorized IPs and click "
+                "'Deactivate blocking' for SMTP keys (server IPs such as GitHub "
+                "Actions runners change on every run, so they cannot be listed).",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "Check SMTP_LOGIN and SMTP_PASSWORD. For Brevo: SMTP_LOGIN is the "
+                "login email shown on the SMTP & API page (often the account email, "
+                "not the sender), SMTP_PASSWORD is its SMTP key copied in full, and "
+                "the sender address must be verified first.",
+                file=sys.stderr,
+            )
         raise
 
 
@@ -87,8 +101,8 @@ GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 FALLBACK_MODELS: tuple[str, ...] = (
     "gemini-3.8-flash",
     "gemini-3.5-flash-lite",
-    #"gemini-2.5-flash",
-    #"gemini-2.0-flash",
+    # "gemini-2.5-flash",
+    # "gemini-2.0-flash",
 )
 
 

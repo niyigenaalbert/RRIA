@@ -122,7 +122,7 @@ async def test_gemini_complete_falls_back_to_next_model(monkeypatch) -> None:
 
     async def fake_generate(api_key: str, model: str, prompt: str, config, attempts=3):
         calls.append(model)
-        if model == brief_core.FALLBACK_MODELS[0]:
+        if model == brief_core.model_chain()[0]:
             raise RuntimeError("gemini_generate failed: HTTP 503: overloaded")
         return "answered by fallback"
 

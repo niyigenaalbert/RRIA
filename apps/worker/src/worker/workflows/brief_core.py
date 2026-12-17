@@ -101,6 +101,9 @@ GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 FALLBACK_MODELS: tuple[str, ...] = (
     "gemini-3.8-flash",
     "gemini-3.5-flash-lite",
+    # Live free-tier model; Google's recommended replacement for 2.0-flash.
+    # Note: retires 2027-01-28 on Vertex AI - revisit the chain then.
+    "gemini-3.6-flash",
     # Do not re-enable: gemini-2.5-flash was deprecated (2026-11-02) and since
     # 2026-12-01 its requests silently reroute to gemini-3.5-flash-lite, so it
     # adds no capacity; gemini-2.0-flash was shut down on 2026-06-01 and its
